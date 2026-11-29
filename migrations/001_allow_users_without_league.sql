@@ -1,0 +1,2 @@
+ALTER TABLE public.users ALTER COLUMN league_id DROP IDENTITY IF EXISTS;
+ALTER TABLE public.users ALTER COLUMN league_id DROP NOT NULL;

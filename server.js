@@ -9,6 +9,7 @@ import PlayerRoutes from "./Routers/playersRouter.js";
 import GameRoutes from "./Routers/gamesRouter.js";
 import AiRoutes from "./Routers/AiRouter.js";
 import LeaguesRouter from "./Routers/leaguesRouter.js";
+import UsersRouter from "./Routers/usersRouter.js";
 
 const app = express();
 app.use(cors({ origin: `*` }));
@@ -37,6 +38,7 @@ client
   });
 
 const verifyToken = createVerifyToken(client); 
+app.use('/users', verifyToken, UsersRouter(client));
 app.use('/leagues', verifyToken, LeaguesRouter(client))
 app.use("/players", verifyToken, verifyLeague, PlayerRoutes(client));
 app.use("/games", verifyToken, verifyLeague, GameRoutes(client));

@@ -1,6 +1,6 @@
 // routes/leagueRoutes.js
 import express from "express";
-import { getUserLeagueData } from "../utils.js";
+import { randomBytes } from "node:crypto";
 const router = express.Router();
 
 const LeaguesRouter = (client) => {
@@ -9,11 +9,9 @@ const LeaguesRouter = (client) => {
     const authenticatedUid = req.user?.uid;
 
     if (!authenticatedUid || !playerName || !league_name) {
-      return res
-        .status(400)
-        .json({
-          error: "Missing authenticated user, playerName, or league_name",
-        });
+      return res.status(400).json({
+        error: "Missing authenticated user, playerName, or league_name",
+      });
     }
 
     if (uid && uid !== authenticatedUid) {
@@ -27,17 +25,21 @@ const LeaguesRouter = (client) => {
 
       const leagueResult = await client.query(
         `
-        INSERT INTO leagues (league_name)
-        VALUES ($1) 
+        INSERT INTO leagues (league_name, join_code)
+        VALUES ($1, $2)
         RETURNING id;
       `,
-        [league_name],
+        [league_name, randomBytes(16).toString("hex")],
       );
       const newLeagueId = leagueResult.rows[0].id;
 
-      await client.query(
+      const userResult = await client.query(
         `INSERT INTO users (uid, league_id, full_name, role, email)
-         VALUES ($1, $2, $3, $4, $5)`,
+        VALUES ($1, $2, $3, $4, $5)
+        ON CONFLICT (uid) DO UPDATE
+        SET league_id = EXCLUDED.league_id, full_name = EXCLUDED.full_name, role = EXCLUDED.role
+        WHERE users.league_id IS NULL
+        RETURNING uid`,
         [
           authenticatedUid,
           newLeagueId,
@@ -46,6 +48,13 @@ const LeaguesRouter = (client) => {
           req.user.email || null,
         ],
       );
+
+      if (userResult.rows.length === 0) {
+        await client.query("ROLLBACK");
+        return res
+          .status(409)
+          .json({ error: "User already belongs to a league" });
+      }
 
       await client.query("COMMIT");
       res.status(201).json({
@@ -60,9 +69,15 @@ const LeaguesRouter = (client) => {
   });
 
   router.post("/join", async (req, res) => {
-    const { uid, leagueCode, playerName, email } = req.body;
-    if (!uid || !leagueCode || !playerName) {
+    const { uid, leagueCode, playerName } = req.body;
+    const authenticatedUid = req.user?.uid;
+    if (!authenticatedUid || !leagueCode || !playerName) {
       return res.status(400).json({ error: "missing data in request" });
+    }
+    if (uid && uid !== authenticatedUid) {
+      return res
+        .status(403)
+        .json({ error: "UID does not match authenticated user" });
     }
     try {
       await client.query("BEGIN");
@@ -84,10 +99,26 @@ const LeaguesRouter = (client) => {
         `
       INSERT INTO users  (uid, league_id, full_name, role, email)
       VALUES ($1, $2, $3, $4, $5)
+      ON CONFLICT (uid) DO UPDATE
+      SET league_id = EXCLUDED.league_id, full_name = EXCLUDED.full_name, role = EXCLUDED.role
+      WHERE users.league_id IS NULL
       RETURNING league_id;
       `,
-        [uid, leagueId, playerName, "player", email],
+        [
+          authenticatedUid,
+          leagueId,
+          playerName,
+          "player",
+          req.user.email ?? null,
+        ],
       );
+
+      if (leaguejoin.rows.length === 0) {
+        await client.query("ROLLBACK");
+        return res
+          .status(409)
+          .json({ error: "User already belongs to a league" });
+      }
 
       const leagueIdAfter = leaguejoin.rows[0].league_id;
       await client.query("COMMIT");
@@ -98,35 +129,6 @@ const LeaguesRouter = (client) => {
       await client.query("ROLLBACK");
       console.error("error in joining league");
       res.status(500).json({ error: "server backend error" });
-    }
-  });
-
-  router.post("/login", async (req, res) => {
-    try {
-      // Token is already verified by router middleware.
-      const uid = req.user?.uid;
-
-      if (!uid) {
-        return res.status(401).json({ error: "No authenticated user found" });
-      }
-
-      const dbData = await getUserLeagueData(client, uid);
-      return res.status(200).json({
-        message: "Login successful",
-        user: {
-          uid: uid,
-          role: dbData.role,
-          league_id: dbData.league_id,
-          playerName: dbData.full_name,
-          email: dbData.email,
-          league_name: dbData.league_name,
-        },
-      });
-    } catch (error) {
-      console.error("Error in /leagues/login:", error);
-      return res
-        .status(500)
-        .json({ error: "Internal server error during login" });
     }
   });
 
